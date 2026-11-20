@@ -230,19 +230,21 @@ local function collect_files(project_root, include_globs, exclude_patterns)
 end
 
 --- List the files selected by `.ai-scanned-files`, largest first.
----@return string[] relative paths
+--- The second return value is the sum of the file sizes on disk, in bytes.
+---@return string[] paths relative paths
+---@return number total_size_bytes
 function aiconfig.listScannedFilesFromConfig()
   local config_path = aiconfig.findScannedFilesConfig()
   if config_path == "" then
     common.log("No .ai-scanned-files config found.")
-    return {}
+    return {}, 0
   end
 
   common.log("Reading scanned files config: " .. config_path)
   local lines = vim.fn.readfile(config_path)
   if not lines or #lines == 0 then
     common.log("Config file is empty or could not be read: " .. config_path)
-    return {}
+    return {}, 0
   end
 
   local include_globs, exclude_globs = parse_scan_patterns(lines)
@@ -254,12 +256,14 @@ function aiconfig.listScannedFilesFromConfig()
   end)
 
   local paths = {}
+  local total_size = 0
   for _, file in ipairs(files) do
     table.insert(paths, file.path)
+    total_size = total_size + file.size
   end
 
-  common.log("Total included files after filtering and sorting: " .. #paths)
-  return paths
+  common.log("Total included files after filtering and sorting: " .. #paths .. " (" .. total_size .. " bytes)")
+  return paths, total_size
 end
 
 ---@param file_relative_path string
@@ -287,6 +291,10 @@ local function format_size(size)
     return size .. " B"
   end
 end
+
+--- Human-readable size ("12 B", "3.40 KB", "1.20 MB").
+--- Exported after the local definition above (a local is nil before its definition line runs).
+aiconfig.formatSize = format_size
 
 -- Count number of lines in a file. Returns 0 if not readable.
 local function count_file_lines(full_path)

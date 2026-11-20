@@ -40,6 +40,12 @@ M.opts = {
   upload_as_public = false,
 
   stats_ingestion_token = '',
+
+  -- When the total size of the scanned files is strictly under this many bytes,
+  -- the plan and implement steps use Light mode (direct API call, files embedded
+  -- in the conversation) instead of Heavy mode (code-ai-agent). A value <= 0
+  -- disables Light mode for those steps (always Heavy).
+  light_mode_max_bytes = 80 * 1024,
 }
 M.prompts = default_prompts
 
@@ -186,6 +192,44 @@ local function show_config_error(message)
   show_in_popup(err_msg, 8, 4)
 end
 
+-- ===== Light / Heavy mode =====
+
+-- Light mode (direct API call, files embedded in the conversation) is used for
+-- the plan and implement steps when the total scanned size is strictly under
+-- `light_mode_max_bytes`. A threshold that is not a number or is <= 0 disables it.
+local function light_mode_threshold()
+  local threshold = M.opts.light_mode_max_bytes
+  if type(threshold) ~= 'number' or threshold <= 0 then
+    return nil
+  end
+  return threshold
+end
+
+local function should_use_light_mode(total_size)
+  local threshold = light_mode_threshold()
+  if threshold == nil then
+    return false
+  end
+  return (total_size or 0) < threshold
+end
+
+local function describe_transport_decision(use_light, total_size)
+  local threshold = light_mode_threshold()
+  if threshold == nil then
+    return string.format(
+      "Heavy (Light mode disabled: light_mode_max_bytes = %s)",
+      tostring(M.opts.light_mode_max_bytes)
+    )
+  end
+  return string.format(
+    "%s (scanned files total %s %s threshold %s)",
+    use_light and "Light" or "Heavy",
+    aiconfig.formatSize(total_size or 0),
+    use_light and "<" or ">=",
+    aiconfig.formatSize(threshold)
+  )
+end
+
 -- ===== Model resolution =====
 
 -- Parse a '<provider>/<model>' spec for `role` (plan, implement or reword).
@@ -273,9 +317,11 @@ end
 
 -- Resolve and validate the models of a prompt. On failure the error is shown
 -- and nil is returned. Planning is enabled only when both 'plan' and 'reword'
--- models are configured.
-local function resolve_pipeline_models(name, def)
+-- models are configured. `use_light` tells whether plan/implement run in Light
+-- mode (direct API call), in which case no agent host is required.
+local function resolve_pipeline_models(name, def, use_light)
   local task_models = common.resolveTaskModels(def.models, M.opts.models)
+  local needs_agent_host = not use_light
 
   local implement_spec = task_models.implement
   if not implement_spec or implement_spec == '' then
@@ -288,7 +334,7 @@ local function resolve_pipeline_models(name, def)
     return nil
   end
 
-  local implement, err = resolve_model('implement', implement_spec, name, { agent_host = true })
+  local implement, err = resolve_model('implement', implement_spec, name, { agent_host = needs_agent_host })
   if not implement then
     show_config_error(err)
     return nil
@@ -324,10 +370,12 @@ local function resolve_pipeline_models(name, def)
       return nil
     end
 
-    -- Phase 2: credentials. 'plan' runs through the agent; 'reword' uses
-    -- askLight (direct API call), so it needs no agent host. A local reword
-    -- needs no API key at all.
-    local ok, cred_err = check_credentials('plan', plan_spec, plan, { agent_host = true })
+    -- Phase 2: credentials. 'plan' and 'implement' run through the agent only
+    -- when the scanned files are at or above the Light mode threshold (then an
+    -- agent host is required); otherwise they call the provider directly.
+    -- 'reword' always uses askLight (direct API call), so it needs no agent
+    -- host. A local reword needs no API key at all.
+    local ok, cred_err = check_credentials('plan', plan_spec, plan, { agent_host = needs_agent_host })
     if not ok then
       show_config_error(cred_err)
       return nil
@@ -351,6 +399,8 @@ end
 -- ===== Pipeline helpers =====
 
 -- run = { parsed, instruction, prompt, query_opts, scanned_files, heavy }
+-- In Light mode, `scanned_files` (when non-nil) is embedded in the conversation;
+-- nil means "no files" (e.g. the reword step).
 local function run_provider_query(run)
   local parsed = run.parsed
   local query_opts = run.query_opts
@@ -398,7 +448,8 @@ local function run_provider_query(run)
       api_key,
       query_opts.upload_url,
       query_opts.upload_token,
-      query_opts.upload_as_public
+      query_opts.upload_as_public,
+      run.scanned_files
     )
   end
 end
@@ -406,6 +457,8 @@ end
 -- NOTE: the Implement step only treats "# Agent Error" results as failures,
 -- whereas Plan and Reword also treat a plain "Error:" prefix as one. The
 -- asymmetry is intentional for now; deferred to a functional review.
+-- In Light mode, Implement failures (provider API errors, exceptions) are
+-- delivered with is_error = true, so they are caught by the `is_error` branch.
 local function is_step_error(res, is_error, error_opts)
   if is_error then
     return true
@@ -438,9 +491,10 @@ local function make_status_renderer(scanned_files_list)
   end
 end
 
-local function log_pipeline_start(name, has_planning, scanned_files_list, original_prompt)
+local function log_pipeline_start(name, has_planning, scanned_files_list, original_prompt, use_light, scanned_total_size)
   common.log("================================================================================")
   common.log(string.format("[Pipeline] Starting command: '%s' (has_planning = %s)", name, tostring(has_planning)))
+  common.log(string.format("[Pipeline] Transport mode: %s", describe_transport_decision(use_light, scanned_total_size)))
   common.log(string.format("[Pipeline] Context files sent: %s", format_context_files(scanned_files_list)))
   common.log(string.format("[Pipeline] User prompt:\n%s", original_prompt))
   common.log("--------------------------------------------------------------------------------")
@@ -463,7 +517,14 @@ function M.handle(name, input)
     input_encoded = vim.fn.json_encode(input),
   }
 
-  local models = resolve_pipeline_models(name, def)
+  -- Scan first: the transport mode (and thus the agent host requirement)
+  -- depends on the total size of the scanned files. The decision is made once
+  -- and reused by the plan and implement steps.
+  local scanned_files_list, scanned_total_size = aiconfig.listScannedFilesFromConfig()
+  local use_light = should_use_light_mode(scanned_total_size)
+  local mode_label = use_light and "Light" or "Heavy"
+
+  local models = resolve_pipeline_models(name, def, use_light)
   if not models then
     return
   end
@@ -472,17 +533,16 @@ function M.handle(name, input)
   local reword_parsed = models.reword
   local has_planning = models.has_planning
 
-  local scanned_files_list = aiconfig.listScannedFilesFromConfig()
   local render_status = make_status_renderer(scanned_files_list)
 
   local initial_status = has_planning
-    and string.format("[1/3] Planning (%s)...", plan_parsed.full)
-    or string.format("Implementing (%s)...", implement_parsed.full)
+    and string.format("[1/3] Planning (%s, %s)...", plan_parsed.full, mode_label)
+    or string.format("Implementing (%s, %s)...", implement_parsed.full, mode_label)
 
   local update = show_in_popup(render_status(initial_status), 8, 4)
   local original_prompt = M.fill(def.prompt_tpl, args)
 
-  log_pipeline_start(name, has_planning, scanned_files_list, original_prompt)
+  log_pipeline_start(name, has_planning, scanned_files_list, original_prompt, use_light, scanned_total_size)
 
   local common_query_opts = {
     upload_url = M.opts.upload_url,
@@ -499,9 +559,9 @@ function M.handle(name, input)
 
   -- Step 1: Plan (only when has_planning is true)
   execute_plan = function()
-    update(render_status(string.format("[1/3] Planning (%s)...", plan_parsed.full)))
+    update(render_status(string.format("[1/3] Planning (%s, %s)...", plan_parsed.full, mode_label)))
 
-    common.log(string.format("[Pipeline] === [1/3] Executing Plan (%s) ===", plan_parsed.full))
+    common.log(string.format("[Pipeline] === [1/3] Executing Plan (%s, %s) ===", plan_parsed.full, mode_label))
     common.log(string.format("[Pipeline] Context files sent to Plan: %s", format_context_files(scanned_files_list)))
     common.log(string.format("[Pipeline] Plan prompt:\n%s", original_prompt))
 
@@ -526,11 +586,11 @@ function M.handle(name, input)
       prompt = aiconfig.buildPlanPrompt(original_prompt),
       query_opts = query_opts,
       scanned_files = scanned_files_list,
-      heavy = true,
+      heavy = not use_light,
     })
   end
 
-  -- Step 2: Reword (only when has_planning is true)
+  -- Step 2: Reword (only when has_planning is true). Always Light, without files.
   execute_reword = function(plan_text)
     update(render_status(string.format("[2/3] Rewording plan (%s)...", reword_parsed.full)))
 
@@ -581,13 +641,13 @@ function M.handle(name, input)
   -- Step 3: Implement (the only step when planning is skipped)
   execute_implement = function(final_implement_prompt)
     if has_planning then
-      update(render_status(string.format("[3/3] Implementing (%s)...", implement_parsed.full)))
-      common.log(string.format("[Pipeline] === [3/3] Executing Implement (%s) ===", implement_parsed.full))
+      update(render_status(string.format("[3/3] Implementing (%s, %s)...", implement_parsed.full, mode_label)))
+      common.log(string.format("[Pipeline] === [3/3] Executing Implement (%s, %s) ===", implement_parsed.full, mode_label))
       common.log(string.format("[Pipeline] Context files sent to Implement: %s", format_context_files(scanned_files_list)))
       common.log(string.format("[Pipeline] Merged prompt+plan:\n%s", final_implement_prompt))
     else
-      update(render_status(string.format("Implementing (%s)...", implement_parsed.full)))
-      common.log(string.format("[Pipeline] === Executing Implement directly (%s) ===", implement_parsed.full))
+      update(render_status(string.format("Implementing (%s, %s)...", implement_parsed.full, mode_label)))
+      common.log(string.format("[Pipeline] === Executing Implement directly (%s, %s) ===", implement_parsed.full, mode_label))
       common.log(string.format("[Pipeline] Context files sent to Implement: %s", format_context_files(scanned_files_list)))
       common.log(string.format("[Pipeline] Implement prompt:\n%s", final_implement_prompt))
     end
@@ -617,7 +677,7 @@ function M.handle(name, input)
       prompt = aiconfig.buildImplementPrompt(final_implement_prompt),
       query_opts = query_opts,
       scanned_files = scanned_files_list,
-      heavy = true,
+      heavy = not use_light,
     })
   end
 
@@ -710,10 +770,17 @@ local function warn_about_missing_credentials()
     end
   end
 
+  -- The scanned size is unknown at setup time: the agent host is only needed
+  -- when the files total is at or above the Light mode threshold.
+  local threshold = light_mode_threshold()
   for provider, _ in pairs(agent_providers) do
     local agent_host = M.opts[provider .. '_agent_host']
     if agent_host == nil or agent_host == '' then
-      common.log("Warning: " .. provider .. " agent host (" .. provider .. "_agent_host) is not configured; plan/implement calls using this provider will fail.")
+      if threshold then
+        common.log("Warning: " .. provider .. " agent host (" .. provider .. "_agent_host) is not configured; plan/implement calls using this provider will fail when scanned files total >= " .. aiconfig.formatSize(threshold) .. ".")
+      else
+        common.log("Warning: " .. provider .. " agent host (" .. provider .. "_agent_host) is not configured; plan/implement calls using this provider will fail.")
+      end
     end
   end
 
@@ -738,7 +805,14 @@ local function register_utility_commands()
   end, { range = true, nargs = '?' })
 
   vim.api.nvim_create_user_command('AIListScannedFiles', function()
-    show_in_popup(aiconfig.listScannedFilesAsFormattedTable(), 12, 8)
+    local files, total_size = aiconfig.listScannedFilesFromConfig()
+    local use_light = should_use_light_mode(total_size)
+    local header = string.format(
+      "Transport mode for plan/implement: **%s** (%s)\n\n",
+      use_light and "Light" or "Heavy",
+      describe_transport_decision(use_light, total_size)
+    )
+    show_in_popup(header .. aiconfig.listScannedFilesAsFormattedTable(files), 12, 8)
   end, {})
 
   vim.api.nvim_create_user_command('AIShowSystemInstructions', function()

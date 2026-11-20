@@ -8,14 +8,16 @@ local M = {}
 
 -- ===== Constants =====
 
--- Light-mode requests carrying embedded project files may take longer than a
--- bare-prompt light request; give them a generous timeout (in milliseconds).
-local LIGHT_REQUEST_TIMEOUT_MS = 120000
+-- Light-mode requests carrying embedded project files (plan/implement steps
+-- under the Light mode size threshold) may take a long time, especially with a
+-- high reasoning effort: give them a generous timeout (in milliseconds),
+-- aligned with the Ollama limit.
+local LIGHT_REQUEST_TIMEOUT_MS = 300000
 
 -- ===== Helpers =====
 
 -- Build the project_context array ({ filename, content }) from a list of
--- scanned file relative paths for askHeavy.
+-- scanned file relative paths, for askHeavy and for askLight with embedded files.
 -- Files whose content is nil or empty string are skipped (with a logged
 -- warning) instead of being propagated further, since server-side (askHeavy
 -- path), the agent's handleFile rejects empty content with a hard 400.
@@ -240,7 +242,11 @@ function M.createQueryRunner(config)
     )
   end
 
-  function runner.askLight(model, instruction, prompt, opts, api_key, upload_url, upload_token, upload_as_public)
+  --- Direct provider API call. When `scanned_files` is non-nil and non-empty, the
+  --- files are embedded in the conversation (same shape as the agent builds).
+  --- Unlike askHeavy, nil means "no files": there is no fallback to the
+  --- `.ai-scanned-files` config (the reword step relies on this).
+  function runner.askLight(model, instruction, prompt, opts, api_key, upload_url, upload_token, upload_as_public, scanned_files)
     local upload = { url = upload_url, token = upload_token, is_public = upload_as_public }
 
     if model == "disabled" then
@@ -248,9 +254,15 @@ function M.createQueryRunner(config)
       return
     end
 
-    local messages = conversation.build(prompt, nil)
+    local project_context = {}
+    if scanned_files ~= nil and #scanned_files > 0 then
+      project_context = build_project_context(scanned_files)
+    end
+    common.log(string.format("%s askLight: %d context file(s) embedded", config.name, #project_context))
 
-    local input_size, input_lines = common.calculateInputStats(instruction, prompt, nil)
+    local messages = conversation.build(prompt, project_context)
+
+    local input_size, input_lines = common.calculateInputStats(instruction, prompt, project_context)
     opts.stats = {
       model = model,
       input_size = input_size,

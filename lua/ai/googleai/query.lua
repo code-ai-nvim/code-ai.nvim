@@ -211,7 +211,7 @@ function query.askHeavy(model, instruction, prompt, opts, api_key, agent_host, u
   googleai_runner.askHeavy(model, instruction, prompt, opts, api_key, agent_host, upload_url, upload_token, upload_as_public, scanned_files)
 end
 
-function query.askLight(model, instruction, prompt, opts, api_key, upload_url, upload_token, upload_as_public)
+function query.askLight(model, instruction, prompt, opts, api_key, upload_url, upload_token, upload_as_public, scanned_files)
   opts = opts or {}
   if model ~= 'disabled' then
     local project_id = resolve_project_id(opts)
@@ -226,7 +226,8 @@ function query.askLight(model, instruction, prompt, opts, api_key, upload_url, u
       return
     end
   end
-  googleai_runner.askLight(model, instruction, prompt, opts, api_key, upload_url, upload_token, upload_as_public)
+  googleai_runner.askLight(model, instruction, prompt, opts, api_key, upload_url, upload_token, upload_as_public, scanned_files)
 end
 
 return query
+
