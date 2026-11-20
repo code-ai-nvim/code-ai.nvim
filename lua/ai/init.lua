@@ -26,6 +26,7 @@ M.opts = {
 
   anthropic_api_key = '',
   googleai_api_key = '',
+  googleai_project_id = '',
   openai_api_key = '',
 
   ollama_host = '',
@@ -220,6 +221,16 @@ local function check_credentials(role, spec, parsed, requirements)
     end
   end
 
+  if provider == 'googleai' then
+    local project_id = M.opts.googleai_project_id
+    if not project_id or project_id == '' then
+      return nil, string.format(
+        "Missing project ID for 'googleai' provider (`googleai_project_id`) required by '%s' model '%s'.",
+        role, spec
+      )
+    end
+  end
+
   return true
 end
 
@@ -358,6 +369,12 @@ local function run_provider_query(run)
   local runner_mod = providers[parsed.provider]
   local api_key = M.opts[parsed.provider .. '_api_key']
   local agent_host = M.opts[parsed.provider .. '_agent_host']
+
+  if parsed.provider == 'googleai' then
+    query_opts = vim.tbl_extend('force', query_opts, {
+      project_id = M.opts.googleai_project_id,
+    })
+  end
 
   if run.heavy then
     runner_mod.askHeavy(
@@ -698,6 +715,10 @@ local function warn_about_missing_credentials()
     if agent_host == nil or agent_host == '' then
       common.log("Warning: " .. provider .. " agent host (" .. provider .. "_agent_host) is not configured; plan/implement calls using this provider will fail.")
     end
+  end
+
+  if referenced_providers.googleai and is_empty(M.opts.googleai_project_id) then
+    common.log("Warning: googleai project ID (googleai_project_id) is not configured; calls using this provider will fail.")
   end
 
   if uses_local_reword and (is_empty(M.opts.ollama_host) or is_empty(M.opts.ollama_model)) then

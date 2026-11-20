@@ -76,11 +76,13 @@ end
 ---@field disabled_response table Fake API response used when the model is "disabled"
 ---@field api_host string Base URL of the provider API
 ---@field api_path string|nil Path appended to api_host (alternative to build_url)
----@field build_url (fun(api_host: string, api_key: string, model: string): string)|nil
+---@field build_url (fun(api_host: string, api_key: string, model: string, opts: table): string)|nil
 ---  Full URL builder (alternative to api_path), for providers whose REST endpoint
----  embeds the model id and/or API key in the URL (e.g. GoogleAI's `:generateContent?key=...`)
+---  embeds dynamic parameters such as project id and model id in the URL (e.g. GoogleAI's `:generateContent`)
 ---@field build_headers fun(api_key: string, model: string): table
 ---@field build_request_body fun(model: string, instruction: string, messages: table[]): table
+---@field build_agent_chunks (fun(opts: table): table[])|nil
+---  Optional extra chunks inserted right after `'api key'` in `askHeavy`
 ---@field validate_data (fun(data: table): string|nil)|nil Returns an error string when the response is unusable
 ---@field extract_usage fun(data: table): number, number Returns input_tokens, output_tokens
 ---@field extract_content fun(data: table): string
@@ -178,13 +180,13 @@ function M.createQueryRunner(config)
     end
   end
 
-  -- Some providers (e.g. GoogleAI's `:generateContent` method) need the
-  -- model id and/or API key embedded directly in the URL rather than a
-  -- fixed path + header. When config.build_url is provided, use it;
+  -- Some providers (e.g. GoogleAI's `:generateContent` method) need dynamic
+  -- parameters such as the project id and model id embedded directly in the URL
+  -- rather than a fixed path + header. When config.build_url is provided, use it;
   -- otherwise fall back to the historical static api_host .. api_path.
-  local function resolve_url(api_key, model)
+  local function resolve_url(api_key, model, opts)
     if config.build_url then
-      return config.build_url(config.api_host, api_key, model)
+      return config.build_url(config.api_host, api_key, model, opts)
     end
     return config.api_host .. config.api_path
   end
@@ -219,6 +221,11 @@ function M.createQueryRunner(config)
       input_lines = input_lines,
     }
 
+    local cb_opts = make_callback_opts(opts, upload)
+    if config.build_agent_chunks then
+      cb_opts.extra_agent_chunks = config.build_agent_chunks(opts)
+    end
+
     common.askHeavy(
       agent_host,
       api_key,
@@ -226,9 +233,9 @@ function M.createQueryRunner(config)
       instruction,
       prompt,
       project_context,
-      make_callback_opts(opts, upload),
-      function(res, cb_opts)
-        runner.askCallback(res, cb_opts, model, prompt)
+      cb_opts,
+      function(res, res_opts)
+        runner.askCallback(res, res_opts, model, prompt)
       end
     )
   end
@@ -252,7 +259,7 @@ function M.createQueryRunner(config)
 
     local request_body = config.build_request_body(model, instruction, messages)
     local headers = config.build_headers(api_key, model)
-    local url = resolve_url(api_key, model)
+    local url = resolve_url(api_key, model, opts)
 
     local success, err = pcall(function()
       curl.post(url, {

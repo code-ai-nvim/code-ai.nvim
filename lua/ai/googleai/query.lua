@@ -63,6 +63,17 @@ local function first_candidate_parts(data)
   return candidate.content.parts
 end
 
+local function resolve_project_id(opts)
+  if type(opts) == 'table' and type(opts.project_id) == 'string' and opts.project_id ~= '' then
+    return opts.project_id
+  end
+  local ai = package.loaded['ai']
+  if type(ai) == 'table' and type(ai.opts) == 'table' and type(ai.opts.googleai_project_id) == 'string' then
+    return ai.opts.googleai_project_id
+  end
+  return ''
+end
+
 local googleai_runner = provider.createQueryRunner({
   name = "GoogleAI",
   title_tag = "GGL",
@@ -72,18 +83,28 @@ local googleai_runner = provider.createQueryRunner({
     candidates = { { content = { role = "model", parts = { { text = "GoogleAI models are disabled" } } } } },
     usageMetadata = { promptTokenCount = 0, candidatesTokenCount = 0 }
   },
-  -- `generateContent` authenticates via the `key` query parameter (see
-  -- build_url), so no API-key header is needed.
-  build_headers = function()
+  build_headers = function(api_key)
     return {
-      ['Content-type'] = 'application/json',
+      ['Content-Type'] = 'application/json',
+      ['x-goog-api-key'] = api_key,
     }
   end,
-  -- The model id and API key live in the URL, so no static `api_path` is used.
-  -- POST {api_host}/v1/publishers/google/models/{model}:generateContent?key={api_key}
-  build_url = function(api_host, api_key, model)
+  build_agent_chunks = function(opts)
+    return {
+      { type = 'project id', text = resolve_project_id(opts) },
+    }
+  end,
+  -- Standard mode embeds the project id and model id in the URL, so no static `api_path` is used.
+  -- POST {api_host}/v1/projects/{project_id}/locations/global/publishers/google/models/{model}:generateContent
+  build_url = function(api_host, _api_key, model, opts)
     local normalized = normalize_model(model)
-    return api_host .. '/v1/publishers/google/models/' .. normalized.model .. ':generateContent?key=' .. api_key
+    local project_id = resolve_project_id(opts)
+    return string.format(
+      '%s/v1/projects/%s/locations/global/publishers/google/models/%s:generateContent',
+      api_host,
+      project_id,
+      normalized.model
+    )
   end,
   -- `messages` (from ai.conversation.build()) is converted to the API's
   -- Content[] shape, matching what googleai-agent's buildRequestBody() sends.
@@ -172,7 +193,40 @@ local googleai_runner = provider.createQueryRunner({
   end
 })
 
-query.askHeavy = googleai_runner.askHeavy
-query.askLight = googleai_runner.askLight
+function query.askHeavy(model, instruction, prompt, opts, api_key, agent_host, upload_url, upload_token, upload_as_public, scanned_files)
+  opts = opts or {}
+  if model ~= 'disabled' then
+    local project_id = resolve_project_id(opts)
+    if project_id == '' then
+      local msg = "GoogleAI project ID (`googleai_project_id`) is not configured."
+      common.log("GoogleAI askHeavy aborted: " .. msg)
+      if opts.callback ~= nil then
+        vim.schedule(function()
+          opts.callback(common.AGENT_ERROR_PREFIX .. "\n\n" .. msg, true)
+        end)
+      end
+      return
+    end
+  end
+  googleai_runner.askHeavy(model, instruction, prompt, opts, api_key, agent_host, upload_url, upload_token, upload_as_public, scanned_files)
+end
+
+function query.askLight(model, instruction, prompt, opts, api_key, upload_url, upload_token, upload_as_public)
+  opts = opts or {}
+  if model ~= 'disabled' then
+    local project_id = resolve_project_id(opts)
+    if project_id == '' then
+      local msg = "GoogleAI project ID (`googleai_project_id`) is not configured."
+      common.log("GoogleAI askLight aborted: " .. msg)
+      if opts.callback ~= nil then
+        vim.schedule(function()
+          opts.callback(googleai_error(msg), true)
+        end)
+      end
+      return
+    end
+  end
+  googleai_runner.askLight(model, instruction, prompt, opts, api_key, upload_url, upload_token, upload_as_public)
+end
 
 return query

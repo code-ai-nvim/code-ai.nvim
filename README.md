@@ -50,10 +50,11 @@ For every configured prompt command, the plugin:
 Because `plenary.nvim` has a payload size limit of approximately 120KB per HTTP request, sending the entire prompt and project context in a single call is not sustainable for larger codebases. Instead, `plan` and `implement` always communicate with an external `code-ai-agent` service:
 
 1. `api key` — resets the agent's SQLite database and stores the key
-2. `system instructions` — stores static user instructions from `.ai-system-instructions.md`
-3. `model` — stores the target model identifier
-4. `file` (repeated sequentially for each scanned file) — stores each file turn in SQLite
-5. `prompt` — stores the final prompt (with `PLAN_RULES` or `IMPLEMENT_RULES` appended), triggers the agent to reassemble the complete multi-turn conversation from SQLite, and forwards it to the upstream AI provider API
+2. `project id` *(GoogleAI only)* — stores the Google Cloud project ID (`googleai_project_id`)
+3. `system instructions` — stores static user instructions from `.ai-system-instructions.md`
+4. `model` — stores the target model identifier
+5. `file` (repeated sequentially for each scanned file) — stores each file turn in SQLite
+6. `prompt` — stores the final prompt (with `PLAN_RULES` or `IMPLEMENT_RULES` appended), triggers the agent to reassemble the complete multi-turn conversation from SQLite, and forwards it to the upstream AI provider API
 
 If any individual file exceeds `plenary.nvim`'s ~120KB limit, the `plenary.nvim` error is caught and displayed directly in the popup.
 
@@ -63,7 +64,7 @@ Both `plan` and `implement` send the exact same static `system instructions` chu
 
 ### Direct API execution (`reword`)
 
-The `reword` stage only refines the textual plan output and never includes scanned project files. Because its payload is small (well under 120KB), it sends a direct API request from Neovim using only `<provider>_api_key` (no `<provider>_agent_host` required for the `reword` provider).
+The `reword` stage only refines the textual plan output and never includes scanned project files. Because its payload is small (well under 120KB), it sends a direct API request from Neovim using `<provider>_api_key` (no `<provider>_agent_host` required for the `reword` provider; when using `googleai/*`, `googleai_project_id` is also required for Standard Mode).
 
 ## The agent
 
@@ -147,6 +148,7 @@ Example with `lazy.nvim`:
 
         anthropic_api_key = os.getenv('ANTHROPIC_API_KEY'),
         googleai_api_key = os.getenv('GOOGLEAI_API_KEY'),
+        googleai_project_id = os.getenv('GOOGLEAI_PROJECT_ID'),
         openai_api_key = os.getenv('OPENAI_API_KEY'),
 
         anthropic_agent_host = 'http://127.0.0.1:6000',
@@ -232,11 +234,11 @@ models = {
 }
 ```
 
-A prompt without a valid `implement` model, without an API key configured for its referenced providers, or without an agent host configured for its `plan` and `implement` providers will abort with an explanatory error popup.
+A prompt without a valid `implement` model, without an API key (or `googleai_project_id` when using `googleai/*`) configured for its referenced providers, or without an agent host configured for its `plan` and `implement` providers will abort with an explanatory error popup.
 
 ### Agent configuration
 
-Set `anthropic_agent_host`, `googleai_agent_host`, and/or `openai_agent_host` for any provider used in the `plan` or `implement` stages. (`reword` uses direct API requests and only requires the corresponding `*_api_key`.)
+Set `anthropic_agent_host`, `googleai_agent_host`, and/or `openai_agent_host` for any provider used in the `plan` or `implement` stages. (`reword` uses direct API requests and requires the corresponding `*_api_key`, plus `googleai_project_id` when using `googleai/*`; `googleai_project_id` is also required for `googleai/*` in `plan` and `implement`.)
 
 ### Ollama configuration
 
@@ -317,6 +319,7 @@ The popup closes automatically when the cursor moves.
 | `openai_agent_host` | string | `''` | OpenAI agent base URL. |
 | `anthropic_api_key` | string | `''` | Anthropic API key. |
 | `googleai_api_key` | string | `''` | GoogleAI API key. |
+| `googleai_project_id` | string | `''` | Google Cloud project ID required for GoogleAI (Standard Mode, both agent and standalone). |
 | `openai_api_key` | string | `''` | OpenAI API key. |
 | `ollama_host` | string | `''` | Ollama host used by `:AIRewordPrompt`. |
 | `ollama_model` | string | `''` | Ollama model used by `:AIRewordPrompt`. |

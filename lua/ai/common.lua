@@ -411,10 +411,13 @@ end
 -- Build the ordered list of chunks sent to the agent. The order is part of the
 -- agent protocol: credentials/config first, then files, and finally the prompt,
 -- whose arrival triggers the LLM call.
-local function build_agent_chunks(api_key, instruction, model, project_context, prompt)
+local function build_agent_chunks(api_key, instruction, model, project_context, prompt, extra_chunks)
   local chunks = {}
 
   table.insert(chunks, { type = 'api key', text = api_key })
+  for _, extra in ipairs(extra_chunks or {}) do
+    table.insert(chunks, extra)
+  end
   table.insert(chunks, { type = 'system instructions', text = instruction })
   table.insert(chunks, { type = 'model', text = model })
 
@@ -488,7 +491,7 @@ end
 ---@param askCallback function(res, opts)
 function common.askHeavy(agent_host, api_key, model, instruction, prompt, project_context, opts, askCallback)
   local url = agent_host .. '/'
-  local chunks = build_agent_chunks(api_key, instruction, model, project_context, prompt)
+  local chunks = build_agent_chunks(api_key, instruction, model, project_context, prompt, opts and opts.extra_agent_chunks)
   local total_chunks = #chunks
   local current_index = 0
   local failed = false
