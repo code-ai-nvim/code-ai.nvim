@@ -8,14 +8,19 @@ local DEFAULT_SYSTEM_INSTRUCTIONS = "You are an expert software engineer and cod
 
 local PLAN_RULES = [[
 # Plan Generation Rules
-- Generate a comprehensive, step-by-step technical plan based on the user's request and project context.
+- Generate a comprehensive conceptual plan based on the user's request and project context.
 - Identify the exact files to create, modify, or remove and describe the required changes in detail.
+- Do not provide code, but provide concepts.
+- The plan you provide must be written in the first person, as if you are the user (you are annoucing your intentions to the implementation model).
 - HARD CONSTRAINT: NEVER output full file contents. Provide only the architectural and implementation plan.
 ]]
 
 local REWORD_RULES = [[
 # Prompt + Plan Rewording Rules
-- Merge the Prompt and the plan refine them into adirect prompt to be provided to the implementation model.
+- Merge the Prompt and the plan refine them into a direct prompt to be provided to the implementation model: Provide the reworded initial prompt then the plan.
+  - Speak in the first person, as if you are the user.
+  - The first chapter will start with "I want..." and will be the reworded initial prompt.
+  - The second chapter will start with "My plan to achieve this is..." and will be the reworded plan.
 - You must enforce  the instruction that the implementation model must provide the full, complete new content of all files to modify or create.
 - Answer with the merged and reworded prompt only, without any additional introduction, commentary, or explanation.
 - HARD CONSTRAINT: Explicitly instruct the implementation model that it must NEVER return diffs, patches, or isolated snippets, but must provide the complete file contents.
