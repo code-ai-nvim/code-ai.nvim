@@ -38,7 +38,7 @@ For every configured prompt command, the plugin:
 2. loads static system instructions from `.ai-system-instructions.md` when present (or uses a default fallback)
 3. reads project files listed by `.ai-scanned-files`
 4. resolves and validates the model pipeline (`plan`, `reword`, `implement`), including required `*_api_key` and `*_agent_host` settings:
-   - **`plan` (optional, via Agent)**: sends the API key, static system instructions, model, each scanned project file one by one, and the user prompt + `PLAN_RULES` to the external agent to generate a preliminary high-level plan (never returns full file contents).
+   - **`plan` (optional, via Agent)**: sends the API key, static system instructions, model, each scanned project file one by one, and the user prompt + `PLAN_RULES` to the external agent. The plan explains what to change and why, uses code or pseudocode examples of at most five lines only when needed, and leaves the implementation to the `implement` stage.
    - **`reword` (optional, Direct API)**: rewrites the original request and proposed plan as a two-part, first-person implementation prompt. It preserves the request's scope and tells the implementation model to return complete contents for every new or modified file, never diffs, patches, or snippets.
    - If either `plan` or `reword` is unset/nil, the planning stage is skipped.
    - **`implement` (mandatory, via Agent)**: sends the API key, static system instructions, model, each scanned project file one by one, and the merged prompt + `IMPLEMENT_RULES` to the external agent to produce the complete modified or newly created file contents.
