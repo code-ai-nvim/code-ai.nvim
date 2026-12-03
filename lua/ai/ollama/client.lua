@@ -28,6 +28,7 @@ function client.chat(host, model, messages, callback, options)
   local payload = {
     model = model,
     stream = false,
+    think = "high",
     messages = messages,
     options = options,
   }
