@@ -10,9 +10,10 @@ local PLAN_RULES = [[
 # Plan Generation Rules
 - Generate a comprehensive conceptual plan based on the user's request and project context.
 - Identify the exact files to create, modify, or remove and describe the required changes in detail.
-- Do not provide code, but provide concepts.
-- The plan you provide must be written in the first person, as if you are the user (you are annoucing your intentions to the implementation model).
-- HARD CONSTRAINT: NEVER output full file contents. Provide only the architectural and implementation plan.
+- Prefer prose that explains what to change and why. Describe relevant interfaces, data flow, edge cases, and how to verify the changes without writing the implementation.
+- Include a code or pseudocode example only when it clarifies a specific point. Limit each example to five lines and never split a larger example into multiple snippets.
+- Write the plan in the first person, as if you are the user explaining your intentions to the implementation model.
+- HARD CONSTRAINT: NEVER output full file contents or complete implementations. Leave production code to the implementation model.
 ]]
 
 local REWORD_RULES = [[
