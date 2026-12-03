@@ -38,9 +38,19 @@ function reword.reword(prompt, opts, callback)
     return
   end
 
+  local input_size, input_lines = common.calculateInputStats(SYSTEM_MESSAGE, prompt, nil)
+  local stats = {
+    model = model,
+    input_size = input_size,
+    input_lines = input_lines,
+  }
+
   common.log("Sending prompt rewording request to Ollama server at " .. client.normalize_host(host) .. "/api/chat")
 
-  client.chat(host, model, build_messages(prompt), function(text, _)
+  client.chat(host, model, build_messages(prompt), function(text, is_error, usage)
+    if not is_error and usage then
+      common.sendIngestionStats(stats, usage.input_tokens, usage.output_tokens)
+    end
     callback(text)
   end)
 end

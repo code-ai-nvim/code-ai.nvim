@@ -17,11 +17,12 @@ function client.normalize_host(host)
 end
 
 --- Send a chat request to Ollama (`/api/chat`, non-streaming).
---- The callback is always invoked on the main loop as `callback(text, is_error)`.
+--- The callback is always invoked on the main loop as `callback(text, is_error, usage)`.
+--- `usage` is `{ input_tokens = number, output_tokens = number }` on success, or `nil` on error.
 ---@param host string
 ---@param model string
 ---@param messages table[] array of { role, content }
----@param callback fun(text: string, is_error: boolean)
+---@param callback fun(text: string, is_error: boolean, usage: { input_tokens: number, output_tokens: number }|nil)
 ---@param options table|nil Ollama model options (e.g. { temperature = 0.2 })
 function client.chat(host, model, messages, callback, options)
   local url = client.normalize_host(host) .. "/api/chat"
@@ -46,18 +47,23 @@ function client.chat(host, model, messages, callback, options)
         vim.schedule(function()
           if res.status ~= 200 then
             common.log("Ollama API error status: " .. tostring(res.status))
-            callback("# Ollama API Error (" .. tostring(res.status) .. ")\n\n" .. (res.body or "No response body"), true)
+            callback("# Ollama API Error (" .. tostring(res.status) .. ")\n\n" .. (res.body or "No response body"), true, nil)
             return
           end
 
           local ok, data = pcall(vim.fn.json_decode, res.body)
           if not ok or type(data) ~= 'table' or type(data.message) ~= 'table' or type(data.message.content) ~= 'string' then
             common.log("Failed to decode Ollama JSON response: " .. (res.body or "Empty body"))
-            callback("# Ollama Error\n\nFailed to parse JSON response from Ollama server.", true)
+            callback("# Ollama Error\n\nFailed to parse JSON response from Ollama server.", true, nil)
             return
           end
 
-          callback(data.message.content, false)
+          local usage = {
+            input_tokens = tonumber(data.prompt_eval_count) or 0,
+            output_tokens = tonumber(data.eval_count) or 0,
+          }
+
+          callback(data.message.content, false, usage)
         end)
       end,
     })
@@ -67,7 +73,7 @@ function client.chat(host, model, messages, callback, options)
     local message = string.format("# Ollama Error\n\nException while contacting Ollama at %s: %s", url, tostring(err))
     common.log("Ollama chat exception: " .. message)
     vim.schedule(function()
-      callback(message, true)
+      callback(message, true, nil)
     end)
   end
 end

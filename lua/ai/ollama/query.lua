@@ -19,7 +19,7 @@ end
 --- Light-mode query against the local Ollama server. Mirrors provider.askLight
 --- from the pipeline's point of view: `opts.handleResult(text)` is applied if
 --- set, then `opts.callback(result, is_error)` is called.
---- Stats, history and upload are intentionally not performed for local models.
+--- Token stats are sent on success; history and upload are intentionally skipped for local models.
 ---@param model string
 ---@param instruction string|nil
 ---@param prompt string
@@ -45,9 +45,16 @@ function query.askLight(model, instruction, prompt, opts, host)
     table.insert(messages, message)
   end
 
-  common.log("Ollama askLight: stats, history and upload are skipped for local models.")
+  local input_size, input_lines = common.calculateInputStats(instruction, prompt, nil)
+  local stats = {
+    model = model,
+    input_size = input_size,
+    input_lines = input_lines,
+  }
 
-  local function on_done(text, is_error)
+  common.log("Ollama askLight: history and upload are skipped for local models.")
+
+  local function on_done(text, is_error, usage)
     local result = text
     if not is_error then
       result = clean_output(text)
@@ -55,6 +62,10 @@ function query.askLight(model, instruction, prompt, opts, host)
         result = string.format("# Ollama Error\n\nOllama model '%s' returned an empty response.", model)
         is_error = true
       end
+    end
+
+    if not is_error and usage then
+      common.sendIngestionStats(stats, usage.input_tokens, usage.output_tokens)
     end
 
     if opts.handleResult ~= nil then
