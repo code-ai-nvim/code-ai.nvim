@@ -39,7 +39,7 @@ For every configured prompt command, the plugin:
 3. reads project files listed by `.ai-scanned-files`
 4. resolves and validates the model pipeline (`plan`, `reword`, `implement`), including required `*_api_key` and `*_agent_host` settings:
    - **`plan` (optional, via Agent)**: sends the API key, static system instructions, model, each scanned project file one by one, and the user prompt + `PLAN_RULES` to the external agent to generate a preliminary high-level plan (never returns full file contents).
-   - **`reword` (optional, Direct API)**: sends a direct API request with the original request and plan output (without scanned files) to refine the plan into an implementation prompt enforcing full file contents.
+   - **`reword` (optional, Direct API)**: rewrites the original request and proposed plan as a two-part, first-person implementation prompt. It preserves the request's scope and tells the implementation model to return complete contents for every new or modified file, never diffs, patches, or snippets.
    - If either `plan` or `reword` is unset/nil, the planning stage is skipped.
    - **`implement` (mandatory, via Agent)**: sends the API key, static system instructions, model, each scanned project file one by one, and the merged prompt + `IMPLEMENT_RULES` to the external agent to produce the complete modified or newly created file contents.
 5. executes the pipeline sequentially and shows live status (`[1/3] Planning`, `[2/3] Rewording plan`, `[3/3] Implementing`) in a floating popup
@@ -64,7 +64,7 @@ Both `plan` and `implement` send the exact same static `system instructions` chu
 
 ### Direct API execution (`reword`)
 
-The `reword` stage only refines the textual plan output and never includes scanned project files. Because its payload is small (well under 120KB), it sends a direct API request from Neovim using `<provider>_api_key` (no `<provider>_agent_host` required for the `reword` provider; when using `googleai/*`, `googleai_project_id` is also required for Standard Mode).
+The `reword` stage receives the original request and plan as text, without scanned project files. Because its payload is small (well under 120KB), it sends a direct API request from Neovim using `<provider>_api_key` (no `<provider>_agent_host` required for the `reword` provider; when using `googleai/*`, `googleai_project_id` is also required for Standard Mode).
 
 ## The agent
 

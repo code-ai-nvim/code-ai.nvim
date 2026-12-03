@@ -17,13 +17,15 @@ local PLAN_RULES = [[
 
 local REWORD_RULES = [[
 # Prompt + Plan Rewording Rules
-- Merge the Prompt and the plan refine them into a direct prompt to be provided to the implementation model: Provide the reworded initial prompt then the plan.
-  - Speak in the first person, as if you are the user.
-  - The first chapter will start with "I want..." and will be the reworded initial prompt.
-  - The second chapter will start with "My plan to achieve this is..." and will be the reworded plan.
-- You must enforce  the instruction that the implementation model must provide the full, complete new content of all files to modify or create.
-- Answer with the merged and reworded prompt only, without any additional introduction, commentary, or explanation.
-- HARD CONSTRAINT: Explicitly instruct the implementation model that it must NEVER return diffs, patches, or isolated snippets, but must provide the complete file contents.
+Turn the original request and proposed plan into one prompt for the implementation model. Rewrite for clarity; do not implement the request.
+
+Write in the user's first-person voice, in two sections:
+1. Start with "I want" and restate the original request, preserving its requirements and constraints.
+2. Start with "My plan to achieve this is" and restate the plan, preserving concrete steps and file paths without expanding the scope of the request.
+
+End the second section with this instruction: "I need the complete final contents of every file you create or modify, including unchanged parts. Do not return diffs, patches, snippets, or placeholders for omitted content."
+
+Return only the rewritten prompt, with no introduction or commentary.
 ]]
 
 local IMPLEMENT_RULES = [[
