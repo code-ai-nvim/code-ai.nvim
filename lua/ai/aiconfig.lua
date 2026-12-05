@@ -397,6 +397,20 @@ local function to_table_rows(files_data)
   return rows
 end
 
+-- Render the file list as `#file:<path>` lines, for pasting in a Copilot chat.
+-- The lines are wrapped in a fenced block so that markdown viewers keep them
+-- verbatim and they are easy to copy.
+local function build_copilot_section(files_data)
+  local out = {}
+  table.insert(out, "## File list for Copilot chat\n")
+  table.insert(out, "```")
+  for _, data in ipairs(files_data) do
+    table.insert(out, "#file:" .. data.path)
+  end
+  table.insert(out, "```")
+  return table.concat(out, "\n")
+end
+
 ---@param scanned_files_paths string[]|nil defaults to the files from `.ai-scanned-files`
 ---@return string markdown
 function aiconfig.listScannedFilesAsFormattedTable(scanned_files_paths)
@@ -455,8 +469,11 @@ function aiconfig.listScannedFilesAsFormattedTable(scanned_files_paths)
   table.insert(result_lines, build_table("File list by size (descending)", rows_by_size, total_lines, total_size_str))
   table.insert(result_lines, "")
   table.insert(result_lines, build_table("File list by name (ascending)", rows_by_name, total_lines, total_size_str))
+  table.insert(result_lines, "")
+  table.insert(result_lines, build_copilot_section(sorted_by_name))
 
   return table.concat(result_lines, "\n")
 end
 
 return aiconfig
+
